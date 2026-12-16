@@ -9,9 +9,9 @@ Publish the same `.vsix` file to both.
 
 ## One-time setup
 
-1. **Publisher ID.** Create the publisher on both stores with the same ID (see the steps in the Phase 5 report). Then replace `your-publisher-id` in two places:
+1. **Publisher ID: done.** The publisher is `vibedeploy` on both stores (Marketplace publisher "Vibe Deploy"; Open VSX namespace `vibedeploy`, ownership claim pending in open-vsx.org issue 17403). The ID appears in two places, which must match:
    - `"publisher"` in this repo's `package.json`
-   - the website's `VITE_VSCODE_EXTENSION_ID` (in `vibe-deploy/frontend`), which must be `<publisher-id>.vibe-deploy`
+   - the website's extension ID in `vibe-deploy/frontend/src/pages/ConnectEditor.jsx`: `vibedeploy.vibe-deploy` (`VITE_VSCODE_EXTENSION_ID` can override it)
 
    If these two don't match, the browser can't send the sign-in back to the editor.
 2. **Deploy the website first.** Users need the `/connect/vscode` page and the new `/api/v1/editor/...` routes before the extension is any use.

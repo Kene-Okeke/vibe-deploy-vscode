@@ -3,7 +3,7 @@
   "displayName": "Vibe Deploy",
   "description": "Redeploy your Vibe Deploy app straight from VS Code or Cursor. Save your files, click Redeploy, done. No terminal, no Git.",
   "version": "0.1.0",
-  "publisher": "your-publisher-id",
+  "publisher": "vibedeploy",
   "icon": "images/icon.png",
   "license": "MIT",
   "homepage": "https://vibedeploy.org",

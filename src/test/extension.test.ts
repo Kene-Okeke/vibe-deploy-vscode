@@ -9,7 +9,7 @@ import { Controller, NOT_NOW, REDEPLOY } from '../controller';
 import { sha256 } from '../scan';
 import { formOf, MockApi } from './mockApi';
 
-const EXTENSION_ID = 'your-publisher-id.vibe-deploy';
+const EXTENSION_ID = 'vibedeploy.vibe-deploy';
 
 // NEW: wait until something is true (the watcher and the polling run on their own timers)
 async function until(check: () => boolean | Promise<boolean>, what: string, ms = 10000): Promise<void> {

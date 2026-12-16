@@ -11,7 +11,7 @@ import * as vscode from 'vscode';
 import { Controller, REDEPLOY } from '../controller';
 
 const API = process.env.VIBE_DEPLOY_API_URL || 'http://localhost:8000';
-const EXTENSION_ID = 'your-publisher-id.vibe-deploy';
+const EXTENSION_ID = 'vibedeploy.vibe-deploy';
 
 // NEW: one request to the local backend as the throwaway user (the website's side of things)
 async function call(method: string, route: string, token?: string, body?: string | FormData, json = false): Promise<any> {
