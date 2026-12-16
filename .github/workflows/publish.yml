@@ -1,0 +1,35 @@
+# NEW: publishes the extension to both stores without any stored password or token ("trusted publishing").
+# It never runs by itself: only when someone clicks "Run workflow" on GitHub (Actions > Publish > Run workflow).
+# Before the first run, set up trusted publishing on each store for this repo and this file (see PUBLISHING.md).
+name: Publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      stores:
+        description: 'Where to publish'
+        type: choice
+        options: [both, marketplace, openvsx]
+        default: both
+
+permissions:
+  contents: read
+  id-token: write # lets GitHub prove to the stores that this run comes from this repo
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      # one .vsix file, so both stores get exactly the same extension
+      - run: npx vsce package --no-dependencies --out extension.vsix
+      - name: Visual Studio Marketplace (VS Code)
+        if: inputs.stores != 'openvsx'
+        run: npx vsce publish --no-dependencies --packagePath extension.vsix --oidc
+      - name: Open VSX (Cursor, Windsurf, VSCodium)
+        if: inputs.stores != 'marketplace'
+        run: npx ovsx publish extension.vsix --trusted-publishing

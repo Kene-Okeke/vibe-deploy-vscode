@@ -1,71 +1,75 @@
-# vibe-deploy README
+# Vibe Deploy for VS Code and Cursor
 
-This is the README for your extension "vibe-deploy". After writing up a brief description, we recommend including the following sections.
+Change your app, save, and it's live. No terminal, no Git, no ZIP files.
 
-## Features
+This extension connects the folder you're working in to your app on [Vibe Deploy](https://vibedeploy.org). When you save changes, it asks if you want to redeploy. Click **Redeploy** and your new version goes live a minute or two later. Every version is kept on Vibe Deploy, so you can always go back to an earlier one on the website.
 
-Describe specific features of your extension including screenshots of your extension in action. Image paths are relative to this README file.
+It works in **VS Code**, **Cursor** and **Windsurf**.
 
-For example if there is an image subfolder under your extension project workspace:
+## Before you start
 
-\!\[feature X\]\(images/feature-x.png\)
+You need a Vibe Deploy account and an app you've already deployed once from the website (upload a ZIP on [vibedeploy.org](https://vibedeploy.org)). The extension updates apps you already have. It doesn't create new ones.
 
-> Tip: Many popular extensions utilize animations. This is an excellent way to show off your extension! We recommend short, focused animations that are easy to follow.
+## Get started (about 1 minute)
 
-## Requirements
+1. **Open your app's folder.** Use *File → Open Folder…* and pick the folder you zipped and uploaded.
+2. **Sign in.** Click **Vibe Deploy: Sign in** in the bar at the bottom of the window. Your browser opens. Click **Allow**, and the browser sends you back to the editor. You never copy or paste anything.
+3. **Link your project.** Click **Vibe Deploy: Link project** at the bottom and pick your app from the list. The extension checks that the folder really looks like that app, so you can't overwrite the wrong one by accident.
 
-If you have any requirements or dependencies, add a section describing those and how to install and configure them.
+That's it. The bottom bar now shows your app's name.
 
-## Extension Settings
+## Every day
 
-Include if your extension adds any VS Code settings through the `contributes.configuration` extension point.
+- **Edit and save as usual.** About 15 seconds after you stop saving, you'll see something like *"3 files changed. Redeploy to my-app?"*
+  - **Redeploy** sends your changes now.
+  - **Not now** keeps working. You'll be asked again the next time you save something new.
+  - **Always redeploy automatically** skips the question from now on.
+- **Watch it go live.** The bottom bar shows *Vibe Deploy: deploying…*, then *✓ Live* (click it to see your app) or *✗ Failed, click to see why* (click it to see what went wrong and how to fix it).
+- **Redeploy any time.** Click your app's name in the bottom bar, or run **Vibe Deploy: Redeploy now**.
 
-For example:
+To find any command, press **Ctrl+Shift+P** (**Cmd+Shift+P** on a Mac) and type *Vibe Deploy*.
 
-This extension contributes the following settings:
+| Command | What it does |
+| --- | --- |
+| Vibe Deploy: Sign in | Connects this editor to your Vibe Deploy account through your browser |
+| Vibe Deploy: Sign out | Disconnects this editor |
+| Vibe Deploy: Link project | Chooses which of your apps this folder is |
+| Vibe Deploy: Redeploy now | Sends your changes and deploys them right away |
+| Vibe Deploy: Open project in browser | Opens your app's page on vibedeploy.org |
 
-* `myExtension.enable`: Enable/disable this extension.
-* `myExtension.thing`: Set to `blah` to do something.
+## What gets uploaded (and what never does)
 
-## Known Issues
+Only files that **changed since your last version** are sent, so redeploys are quick.
 
-Calling out known issues can help limit users opening duplicate issues against your extension.
+These never leave your computer:
 
-## Release Notes
+- **Secrets:** `.env` files (`.env.example` is fine), keys and certificates (`.pem`, `.key`, `id_rsa`…)
+- **Databases:** `.sql`, `.sqlite`, `.db` files
+- **Installed packages and build leftovers:** `node_modules`, `venv`, `.venv`, `__pycache__`, `vendor`, `.next`
+- **Editor and system files:** `.git`, `.vscode`, `.idea`, `.DS_Store`, log files
 
-Users appreciate release notes as you update your extension.
+Put secret values (like API keys) in **Environment variables** on your project's page on vibedeploy.org instead.
 
-### 1.0.0
+The extension never adds files to your project folder.
 
-Initial release of ...
+## Settings
 
-### 1.0.1
+Open *Settings* and search for **Vibe Deploy**.
 
-Fixed issue #.
+- **Auto Redeploy:** redeploy without asking first. Off by default.
+- **Api Url** and **Website Url:** leave these as they are. They're only for people developing Vibe Deploy itself.
 
-### 1.1.0
+## Your account is safe
 
-Added features X, Y, and Z.
+- Signing in happens on vibedeploy.org, in your browser. The extension never sees your password.
+- The editor gets its own key, kept in your computer's secure password store (Keychain on a Mac, Credential Manager on Windows).
+- You can see every connected editor, and disconnect any of them, under **Account → Connected editors** on vibedeploy.org. **Vibe Deploy: Sign out** disconnects this one.
+- Changing your Vibe Deploy password disconnects all editors. Just sign in again.
 
----
+## Something not working?
 
-## Following extension guidelines
-
-Ensure that you've read through the extensions guidelines and follow the best practices for creating your extension.
-
-* [Extension Guidelines](https://code.visualstudio.com/api/references/extension-guidelines)
-
-## Working with Markdown
-
-You can author your README using Visual Studio Code. Here are some useful editor keyboard shortcuts:
-
-* Split the editor (`Cmd+\` on macOS or `Ctrl+\` on Windows and Linux).
-* Toggle preview (`Shift+Cmd+V` on macOS or `Shift+Ctrl+V` on Windows and Linux).
-* Press `Ctrl+Space` (Windows, Linux, macOS) to see a list of Markdown snippets.
-
-## For more information
-
-* [Visual Studio Code's Markdown Support](http://code.visualstudio.com/docs/languages/markdown)
-* [Markdown Syntax Reference](https://help.github.com/articles/markdown-basics/)
-
-**Enjoy!**
+- **"This sign-in link has expired or was already used":** run **Vibe Deploy: Sign in** again. Sign-in links work once, for 5 minutes.
+- **"This folder doesn't look like my-app":** you may have opened a different folder, or the folder that's *inside* your app's folder. Open the folder you originally zipped.
+- **"Your project has a newer version":** someone (or you, on the website) updated the app since you last deployed. Click **Redeploy now** to put your folder's files on top of it.
+- **"…is over 25 MB" / "More than 500 files changed":** upload a ZIP of your project on the website instead.
+- **Still stuck?** Open *View → Output* and pick **Vibe Deploy** in the list to see what happened. Nothing secret is ever written there.

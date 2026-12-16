@@ -1,9 +1,11 @@
-# Change Log
+# Change log
 
-All notable changes to the "vibe-deploy" extension will be documented in this file.
+## 0.1.0
 
-Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
+First version.
 
-## [Unreleased]
-
-- Initial release
+- Sign in through the browser (click Allow on vibedeploy.org), with no copying or pasting.
+- Link a folder to one of your Vibe Deploy projects.
+- After you save, asks "N files changed. Redeploy?" (or redeploys automatically if you turn that on).
+- Sends only the files that changed. Secrets, databases and installed packages never leave your computer.
+- Shows deploying, live and failed in the bottom bar. Click it to open the right page on the website.

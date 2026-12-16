@@ -12,3 +12,7 @@ vsc-extension-quickstart.md
 **/*.map
 **/*.ts
 **/.vscode-test.*
+# NEW: maintainer files and built packages, not part of the extension itself
+.github/**
+PUBLISHING.md
+*.vsix
