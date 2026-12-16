@@ -1,23 +1,100 @@
 {
   "name": "vibe-deploy",
   "displayName": "Vibe Deploy",
-  "description": "Redeploy your Vibe Deploy app from VS Code or Cursor when you save.",
-  "version": "0.0.1",
+  "description": "Redeploy your Vibe Deploy app straight from VS Code or Cursor. Save your files, click Redeploy, done. No terminal, no Git.",
+  "version": "0.1.0",
+  "publisher": "your-publisher-id",
+  "icon": "images/icon.png",
+  "license": "MIT",
+  "homepage": "https://vibedeploy.org",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Kene-Okeke/vibe-deploy-vscode.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Kene-Okeke/vibe-deploy-vscode/issues"
+  },
+  "keywords": [
+    "deploy",
+    "hosting",
+    "vibe coding",
+    "redeploy",
+    "publish"
+  ],
+  "galleryBanner": {
+    "color": "#0B0B0B",
+    "theme": "dark"
+  },
   "engines": {
-    "vscode": "^1.150.0"
+    "vscode": "^1.90.0"
   },
   "categories": [
     "Other"
   ],
-  "activationEvents": [],
+  "activationEvents": [
+    "onStartupFinished",
+    "onUri"
+  ],
   "main": "./dist/extension.js",
   "contributes": {
     "commands": [
       {
-        "command": "vibe-deploy.helloWorld",
-        "title": "Hello World"
+        "command": "vibeDeploy.signIn",
+        "title": "Sign in",
+        "category": "Vibe Deploy"
+      },
+      {
+        "command": "vibeDeploy.signOut",
+        "title": "Sign out",
+        "category": "Vibe Deploy"
+      },
+      {
+        "command": "vibeDeploy.linkProject",
+        "title": "Link project",
+        "category": "Vibe Deploy"
+      },
+      {
+        "command": "vibeDeploy.redeployNow",
+        "title": "Redeploy now",
+        "category": "Vibe Deploy"
+      },
+      {
+        "command": "vibeDeploy.openProject",
+        "title": "Open project in browser",
+        "category": "Vibe Deploy"
+      },
+      {
+        "command": "vibeDeploy.openStatusPage",
+        "title": "Open the last deployment",
+        "category": "Vibe Deploy"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "Vibe Deploy",
+      "properties": {
+        "vibeDeploy.autoRedeploy": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "order": 0,
+          "markdownDescription": "Redeploy automatically 15 seconds after you stop saving, without asking first."
+        },
+        "vibeDeploy.apiUrl": {
+          "type": "string",
+          "default": "https://vibedeploy.org",
+          "scope": "application",
+          "order": 1,
+          "markdownDescription": "Where Vibe Deploy's server is. Leave as it is unless you are developing Vibe Deploy itself (then `http://localhost:8000`)."
+        },
+        "vibeDeploy.websiteUrl": {
+          "type": "string",
+          "default": "https://vibedeploy.org",
+          "scope": "application",
+          "order": 2,
+          "markdownDescription": "Where Vibe Deploy's website is (for signing in and opening your project). Leave as it is unless you are developing Vibe Deploy itself (then `http://localhost:5173`)."
+        }
+      }
+    }
   },
   "scripts": {
     "vscode:prepublish": "npm run package",
@@ -31,19 +108,25 @@
     "pretest": "npm run compile-tests && npm run compile && npm run lint",
     "check-types": "tsc --noEmit",
     "lint": "eslint src",
-    "test": "vscode-test"
+    "test": "vscode-test",
+    "vsix": "vsce package --no-dependencies",
+    "publish:marketplace": "vsce publish --no-dependencies",
+    "publish:openvsx": "ovsx publish --no-dependencies",
+    "test:local": "npm run compile-tests && npm run compile && VIBE_DEPLOY_LOCAL_TEST=1 vscode-test"
   },
   "devDependencies": {
-    "@types/vscode": "^1.150.0",
     "@types/mocha": "^10.0.10",
     "@types/node": "24.x",
-    "typescript-eslint": "^8.61.1",
-    "eslint": "^10.5.0",
-    "esbuild": "^0.28.1",
-    "npm-run-all": "^4.1.5",
-    "typescript": "^6.0.3",
+    "@types/vscode": "1.90.0",
     "@vscode/test-cli": "^0.0.15",
-    "@vscode/test-electron": "^3.0.0"
+    "@vscode/test-electron": "^3.0.0",
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "^0.28.1",
+    "eslint": "^10.5.0",
+    "npm-run-all": "^4.1.5",
+    "ovsx": "1.5.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.61.1"
   },
   "overrides": {
     "diff": "^8.0.4",

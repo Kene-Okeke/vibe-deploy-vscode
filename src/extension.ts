@@ -1,26 +1,28 @@
-// The module 'vscode' contains the VS Code extensibility API
-// Import the module and reference it with the alias vscode in your code below
+// CHANGED: was the starter's "Hello World". Now starts Vibe Deploy: the five commands, the sign-in link
+// handler (the website sends the one-time code back to <editor>://<publisher>.vibe-deploy/auth) and the watcher.
 import * as vscode from 'vscode';
+import { Controller } from './controller';
 
-// This method is called when your extension is activated
-// Your extension is activated the very first time the command is executed
-export function activate(context: vscode.ExtensionContext) {
-
-	// Use the console to output diagnostic information (console.log) and errors (console.error)
-	// This line of code will only be executed once when your extension is activated
-	console.log('Congratulations, your extension "vibe-deploy" is now active!');
-
-	// The command has been defined in the package.json file
-	// Now provide the implementation of the command with registerCommand
-	// The commandId parameter must match the command field in package.json
-	const disposable = vscode.commands.registerCommand('vibe-deploy.helloWorld', () => {
-		// The code you place here will be executed every time your command is executed
-		// Display a message box to the user
-		vscode.window.showInformationMessage('Hello World from Vibe Deploy!');
-	});
-
-	context.subscriptions.push(disposable);
+// NEW: VS Code calls this once, when the window opens (or a Vibe Deploy command is first used)
+export function activate(context: vscode.ExtensionContext): { controller: Controller } | undefined {
+	const controller = new Controller(context);
+	context.subscriptions.push(
+		controller,
+		vscode.commands.registerCommand('vibeDeploy.signIn', () => controller.signIn()),
+		vscode.commands.registerCommand('vibeDeploy.signOut', () => controller.signOut()),
+		vscode.commands.registerCommand('vibeDeploy.linkProject', () => controller.linkProject()),
+		vscode.commands.registerCommand('vibeDeploy.redeployNow', () => controller.redeploy()),
+		vscode.commands.registerCommand('vibeDeploy.openProject', () => controller.openProject()),
+		vscode.commands.registerCommand('vibeDeploy.openStatusPage', () => controller.openStatusPage()),
+		vscode.window.registerUriHandler({ handleUri: (uri) => controller.handleUri(uri) }),
+	);
+	void controller.refresh();
+	// the tests drive the controller directly; other extensions get nothing
+	if (context.extensionMode === vscode.ExtensionMode.Test) {
+		return { controller };
+	}
+	return undefined;
 }
 
-// This method is called when your extension is deactivated
+// NEW: nothing to clean up by hand: everything above is in context.subscriptions
 export function deactivate() {}
