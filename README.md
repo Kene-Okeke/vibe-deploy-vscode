@@ -69,6 +69,7 @@ Open *Settings* and search for **Vibe Deploy**.
 ## Something not working?
 
 - **"This sign-in link has expired or was already used":** run **Vibe Deploy: Sign in** again. Sign-in links work once, for 5 minutes.
+- **"Too many sign-in attempts":** wait the number of minutes it says (at most 10), then run **Vibe Deploy: Sign in** again.
 - **"This folder doesn't look like my-app":** you may have opened a different folder, or the folder that's *inside* your app's folder. Open the folder you originally zipped.
 - **"Your project has a newer version":** someone (or you, on the website) updated the app since you last deployed. Click **Redeploy now** to put your folder's files on top of it.
 - **"…is over 25 MB" / "More than 500 files changed":** upload a ZIP of your project on the website instead.
