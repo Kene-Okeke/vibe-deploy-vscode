@@ -12,5 +12,5 @@ export default defineConfig({
 	files: local ? 'out/test/local.test.js' : 'out/test/**/*.test.js',
 	workspaceFolder: mkdtempSync(join(tmpdir(), 'vibe-deploy-test-')),
 	launchArgs: ['--disable-extensions'],
-	mocha: { timeout: local ? 120000 : 20000 },
+	mocha: { timeout: local ? 900000 : 20000 }, // the local test sets its own, shorter limit unless it waits for live
 });

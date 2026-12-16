@@ -34,7 +34,9 @@ async function call(method: string, route: string, token?: string, body?: string
 const localSuite = process.env.VIBE_DEPLOY_LOCAL_TEST === '1' ? suite : suite.skip;
 
 localSuite('Against the local backend', function () {
-	this.timeout(120000);
+	// NEW: with VIBE_DEPLOY_WAIT_LIVE=1 (the worker is running too) it also waits for the app to go live
+	const waitLive = process.env.VIBE_DEPLOY_WAIT_LIVE === '1';
+	this.timeout(waitLive ? 900000 : 120000);
 
 	test('sign in, link, send one changed file, version 2 is made from it, sign out', async () => {
 		assert.match(API, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/, 'only ever run this against the local backend');
@@ -98,6 +100,18 @@ localSuite('Against the local backend', function () {
 			assert.deepStrictEqual(changes.changed, ['index.html']);
 			assert.deepStrictEqual(changes.deleted, ['style.css']);
 			assert.deepStrictEqual(changes.added, []);
+
+			// NEW: 5b. with the worker running: the status bar reaches "✓ Live" and the live app shows the edit
+			if (waitLive) {
+				const waitStarted = Date.now();
+				while (!/✓ Live|✗ Failed/.test(controller.statusText) && Date.now() - waitStarted < 840000) {
+					await new Promise((resolve) => setTimeout(resolve, 1000));
+				}
+				assert.match(controller.statusText, /✓ Live/, 'the redeploy from the editor went live');
+				const live = await call('GET', `/api/v1/projects/${projectId}`, userToken);
+				const page = await (await fetch(live.live_deployment.url)).text();
+				assert.ok(page.includes('Hello from the editor'), 'the live app shows the change made in the editor');
+			}
 
 			// 6. sign out: the server forgets the editor's token (gone from Connected editors)
 			await controller.signOut();

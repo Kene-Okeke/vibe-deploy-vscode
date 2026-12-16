@@ -112,7 +112,8 @@
     "vsix": "vsce package --no-dependencies",
     "publish:marketplace": "vsce publish --no-dependencies",
     "publish:openvsx": "ovsx publish --no-dependencies",
-    "test:local": "npm run compile-tests && npm run compile && VIBE_DEPLOY_LOCAL_TEST=1 vscode-test"
+    "test:local": "npm run compile-tests && npm run compile && VIBE_DEPLOY_LOCAL_TEST=1 vscode-test",
+    "test:local:live": "npm run compile-tests && npm run compile && VIBE_DEPLOY_LOCAL_TEST=1 VIBE_DEPLOY_WAIT_LIVE=1 vscode-test"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",
