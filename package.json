@@ -2,7 +2,7 @@
   "name": "vibe-deploy",
   "displayName": "Vibe Deploy",
   "description": "Redeploy your Vibe Deploy app straight from VS Code or Cursor. Save your files, click Redeploy, done. No terminal, no Git.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "vibedeploy",
   "icon": "images/icon.png",
   "license": "MIT",
@@ -69,6 +69,18 @@
         "category": "Vibe Deploy"
       }
     ],
+    "views": {
+      "explorer": [
+        {
+          "type": "webview",
+          "id": "vibeDeploy.prompt",
+          "name": "Vibe Deploy",
+          "icon": "images/icon.png",
+          "when": "vibeDeploy.asking",
+          "visibility": "visible"
+        }
+      ]
+    },
     "configuration": {
       "title": "Vibe Deploy",
       "properties": {

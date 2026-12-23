@@ -20,7 +20,7 @@ That's it. The bottom bar now shows your app's name.
 
 ## Every day
 
-- **Edit and save as usual.** About 15 seconds after you stop saving, you'll see something like *"3 files changed. Redeploy to my-app?"*
+- **Edit and save as usual.** About 15 seconds after you stop saving, a yellow Vibe Deploy card appears in the Explorer sidebar, something like *"3 files changed. Redeploy to my-app?"*
   - **Redeploy** sends your changes now.
   - **Not now** keeps working. You'll be asked again the next time you save something new.
   - **Always redeploy automatically** skips the question from now on.

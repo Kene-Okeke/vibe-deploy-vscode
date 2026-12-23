@@ -7,6 +7,7 @@ import { Api, ApiError, Deployment, Manifest, Project } from './api';
 import { isIgnored } from './ignore';
 import { buildPatchForm } from './patch';
 import { challengeOf, makeState, makeVerifier } from './pkce';
+import { RedeployPrompt } from './prompt';
 import { QuietTimer, QUIET_MS } from './quiet';
 import { Changes, compareWithManifest, countWords, LocalFile, looksLikeProject, scanFolder, signatureOf } from './scan';
 
@@ -49,6 +50,7 @@ type StatusState =
 export class Controller implements vscode.Disposable {
 	private readonly status: vscode.StatusBarItem;
 	private readonly log: vscode.LogOutputChannel;
+	readonly prompt: RedeployPrompt; // the yellow and black "Redeploy?" card
 	private readonly disposables: vscode.Disposable[] = [];
 	private watcher: vscode.Disposable | undefined;
 	private quiet: QuietTimer;
@@ -62,7 +64,7 @@ export class Controller implements vscode.Disposable {
 
 	// NEW: these can be swapped by the tests (the question, the browser, the waits)
 	ask: (message: string) => Thenable<string | undefined> = (message) =>
-		vscode.window.showInformationMessage(message, REDEPLOY, NOT_NOW, ALWAYS);
+		this.prompt.ask(message, [REDEPLOY, NOT_NOW, ALWAYS]);
 	openBrowser: (url: string) => Thenable<boolean> = (url) => vscode.env.openExternal(vscode.Uri.parse(url));
 	pollMs = POLL_MS;
 
@@ -70,7 +72,9 @@ export class Controller implements vscode.Disposable {
 		this.log = vscode.window.createOutputChannel('Vibe Deploy', { log: true });
 		this.status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
 		this.quiet = new QuietTimer(() => void this.checkForChanges(), quietMs);
+		this.prompt = new RedeployPrompt(context.extensionUri);
 		this.disposables.push(
+			this.prompt,
 			this.log,
 			this.status,
 			// another window signed in or out: follow it
@@ -357,6 +361,7 @@ export class Controller implements vscode.Disposable {
 	private stopWatching(): void {
 		this.watcher?.dispose();
 		this.watcher = undefined;
+		this.prompt.close(); // signed out or not linked any more: nothing to ask
 		this.quiet.dispose();
 	}
 
@@ -465,6 +470,7 @@ export class Controller implements vscode.Disposable {
 			return undefined;
 		}
 		this.deploying = true;
+		this.prompt.close(); // started from the bottom bar or a command while the card was open
 		const before = this.state;
 		this.setStatus({ kind: 'deploying' });
 		try {

@@ -1,5 +1,9 @@
 # Change log
 
+## 0.1.1
+
+- The "Redeploy?" question is now a yellow and black Vibe Deploy card in the Explorer sidebar.
+
 ## 0.1.0
 
 First version.
