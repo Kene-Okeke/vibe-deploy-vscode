@@ -26,6 +26,7 @@ That's it. The bottom bar now shows your app's name.
   - **Always redeploy automatically** skips the question from now on.
 - **Watch it go live.** The bottom bar shows *Vibe Deploy: deploying…*, then *✓ Live* (click it to see your app) or *✗ Failed, click to see why* (click it to see what went wrong and how to fix it).
 - **Redeploy any time.** Click your app's name in the bottom bar, or run **Vibe Deploy: Redeploy now**.
+- **Get our fixes in your files.** When Vibe Deploy fixed something to make your app work, a message asks *"Vibe Deploy fixed api.php so your app works. Put the fix in your files too?"* **See the change** shows it side by side, **Apply** puts it in your file (undo with Cmd/Ctrl+Z). It's optional: your app keeps working either way.
 
 To find any command, press **Ctrl+Shift+P** (**Cmd+Shift+P** on a Mac) and type *Vibe Deploy*.
 
