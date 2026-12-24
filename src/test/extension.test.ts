@@ -5,7 +5,8 @@ import * as assert from 'assert';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { Controller, NOT_NOW, REDEPLOY } from '../controller';
+import { APPLY_FIX, Controller, NOT_NOW, REDEPLOY } from '../controller';
+import { isIgnored } from '../ignore';
 import { sha256 } from '../scan';
 import { formOf, MockApi } from './mockApi';
 
@@ -160,6 +161,84 @@ suite('Extension in VS Code', function () {
 	test('open project in browser', async () => {
 		await controller.openProject();
 		assert.strictEqual(opened.at(-1), 'http://website.test/projects/7');
+	});
+
+	// NEW (fixes to your files)
+	test('Apply in VS Code from the website: the fix goes in the file, the user\'s other lines stay, no Redeploy question for it', async () => {
+		answer = NOT_NOW;
+		const before = "\n<?php // api\nRoute::get('/a');\nRoute::get('/mine');";
+		// the latest version already has this file as it is on disk, so only our fix will differ
+		const files: Record<string, { sha256: string; size: number }> = {};
+		for (const name of await fs.readdir(folder)) {
+			if (isIgnored(name)) {
+				continue; // never uploaded (.env from an earlier test), so never in a version
+			}
+			const data = await fs.readFile(path.join(folder, name));
+			files[name] = { sha256: sha256(data), size: data.length };
+		}
+		files['api.php'] = { sha256: sha256(Buffer.from(before)), size: Buffer.byteLength(before) };
+		mock.manifest = { number: 3, root: '', files };
+		await fs.writeFile(path.join(folder, 'api.php'), before);
+		await new Promise((resolve) => setTimeout(resolve, 800));
+		const asked = questions.length;
+
+		mock.fixes.set(60, {
+			deployment_id: 60, project_id: 7, status: 'live', source: 'vscode', root: '',
+			files: [{
+				path: 'api.php', local_path: 'api.php', explanation: 'A blank line before <?php breaks your API.',
+				edits: [{ find: '\n<?php', replace: '<?php' }],
+				before: "\n<?php // api\nRoute::get('/a');", after: "<?php // api\nRoute::get('/a');",
+			}],
+		});
+		const fixQuestions: string[] = [];
+		controller.askFix = async (message) => {
+			fixQuestions.push(message);
+			return APPLY_FIX;
+		};
+		await controller.handleUri(vscode.Uri.parse('vscode://vibedeploy.vibe-deploy/fixes?deployment=60&project=7'));
+		assert.strictEqual(fixQuestions[0], 'Vibe Deploy fixed api.php so your app works. A blank line before <?php breaks your API. Put the fix in your files too?');
+		assert.strictEqual(await fs.readFile(path.join(folder, 'api.php'), 'utf8'), "<?php // api\nRoute::get('/a');\nRoute::get('/mine');");
+
+		await new Promise((resolve) => setTimeout(resolve, 1000)); // longer than the quiet wait
+		assert.deepStrictEqual(questions.slice(asked), [], 'asked to redeploy just for our fix');
+
+		await controller.offerFixes(60); // answered already: not asked again
+		assert.strictEqual(fixQuestions.length, 1);
+	});
+
+	test('a fix that no longer fits the file: nothing is changed, and the user is told why', async () => {
+		mock.fixes.set(61, {
+			deployment_id: 61, project_id: 7, status: 'live', source: 'vscode', root: '',
+			files: [{ path: 'app.js', local_path: 'app.js', explanation: '', edits: [{ find: 'not in the file', replace: 'x' }], before: '', after: 'x' }],
+		});
+		const original = await fs.readFile(path.join(folder, 'app.js'), 'utf8');
+		const fixQuestions: string[] = [];
+		controller.askFix = async (message) => {
+			fixQuestions.push(message);
+			return undefined;
+		};
+		await controller.offerFixes(61, true);
+		assert.match(fixQuestions[0], /app\.js changed where we fixed it/);
+		assert.strictEqual(await fs.readFile(path.join(folder, 'app.js'), 'utf8'), original);
+	});
+
+	test('when the window opens: the newest live deployment\'s fix is offered once', async () => {
+		mock.deploymentList = [{ id: 63, project_id: 7, status: 'failed' }, { id: 62, project_id: 7, status: 'live' }, { id: 50, project_id: 7, status: 'live' }];
+		mock.fixes.set(62, {
+			deployment_id: 62, project_id: 7, status: 'live', source: 'zip', root: '',
+			files: [{ path: 'api.php', local_path: 'api.php', explanation: '', edits: [{ find: 'Route::get(\'/a\');', replace: 'Route::get(\'/b\');' }], before: '', after: "<?php // api\nRoute::get('/b');" }],
+		});
+		const fixQuestions: string[] = [];
+		controller.askFix = async (message) => {
+			fixQuestions.push(message);
+			return 'No thanks';
+		};
+		await controller.lookForFixes(true);
+		assert.strictEqual(fixQuestions.length, 1);
+		assert.match(fixQuestions[0], /^Vibe Deploy fixed api\.php/);
+		await controller.lookForFixes(true);
+		assert.strictEqual(fixQuestions.length, 1, 'asked again after No thanks');
+		assert.ok(!mock.requests.some((request) => request.path === '/api/v1/deployments/63/fixes'), 'looked at a failed deployment');
 	});
 
 	test('disconnected on the website: the extension notices and signs out', async () => {

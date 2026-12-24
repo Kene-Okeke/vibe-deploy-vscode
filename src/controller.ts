@@ -3,7 +3,9 @@
 // and show the progress in the status bar. extension.ts only creates this and registers the commands.
 import * as nodePath from 'path';
 import * as vscode from 'vscode';
+import { promises as fs } from 'fs';
 import { Api, ApiError, Deployment, Manifest, Project } from './api';
+import { FixedFile, fileOnDisk, listWords, planFile } from './fixes';
 import { isIgnored } from './ignore';
 import { buildPatchForm } from './patch';
 import { challengeOf, makeState, makeVerifier } from './pkce';
@@ -17,6 +19,9 @@ const TOKEN_KEY = 'vibeDeploy.token:';          // + API address, so a token is 
 const PENDING_KEY = 'vibeDeploy.pendingSignIn';  // the sign-in in progress (state + verifier), for 10 minutes
 const USERNAME_KEY = 'vibeDeploy.username:';     // + API address, just for the "Signed in as" message
 const LINK_KEY = 'vibeDeploy.link';              // { projectId, projectName, folder }
+const FIXES_KEY = 'vibeDeploy.fixesHandled';     // NEW (fixes to your files): deployments whose fixes the user answered
+const FIX_SCHEME = 'vibedeploy-fix';             // NEW: the read-only "with our fix" side of See the change
+const FIX_LOOK_EVERY_MS = 60 * 1000;             // NEW: when the window comes back, look for new fixes at most once a minute
 const SIGN_IN_MINUTES = 10;
 const POLL_MS = 3000;
 const POLL_GIVE_UP_MS = 45 * 60 * 1000;
@@ -38,6 +43,11 @@ interface PendingSignIn {
 export const REDEPLOY = 'Redeploy';
 export const NOT_NOW = 'Not now';
 export const ALWAYS = 'Always redeploy automatically';
+
+// NEW (fixes to your files): the answers to "Vibe Deploy fixed api.php so your app works. Put the fix in your files too?"
+export const APPLY_FIX = 'Apply';
+export const SEE_FIX = 'See the change';
+export const SKIP_FIX = 'No thanks';
 
 type StatusState =
 	| { kind: 'signedOut' }
@@ -61,12 +71,19 @@ export class Controller implements vscode.Disposable {
 	private asking = false;     // the "Redeploy?" question is on screen
 	private deploying = false;  // a redeploy is being sent or built
 	private checkAgain = false; // something was saved while busy: look again afterwards
+	private appliedFixPaths = new Set<string>(); // NEW: files we just put a fix in: that alone isn't worth a "Redeploy?"
+	private fixPreviews = new Map<string, string>(); // NEW: the text shown on the "with our fix" side
+	private offeringFixes = false; // NEW: the fix question is on screen
+	private lastFixLook = 0;
 
 	// NEW: these can be swapped by the tests (the question, the browser, the waits)
 	ask: (message: string) => Thenable<string | undefined> = (message) =>
 		this.prompt.ask(message, [REDEPLOY, NOT_NOW, ALWAYS]);
 	openBrowser: (url: string) => Thenable<boolean> = (url) => vscode.env.openExternal(vscode.Uri.parse(url));
 	pollMs = POLL_MS;
+	// NEW (fixes to your files): the question, swapped by the tests
+	askFix: (message: string, buttons: string[]) => Thenable<string | undefined> = (message, buttons) =>
+		vscode.window.showInformationMessage(message, ...buttons);
 
 	constructor(private readonly context: vscode.ExtensionContext, quietMs: number = QUIET_MS) {
 		this.log = vscode.window.createOutputChannel('Vibe Deploy', { log: true });
@@ -91,6 +108,16 @@ export class Controller implements vscode.Disposable {
 			}),
 			// folders added to or removed from the window
 			vscode.workspace.onDidChangeWorkspaceFolders(() => void this.refresh()),
+			// NEW (fixes to your files): the read-only "with our fix" side of See the change
+			vscode.workspace.registerTextDocumentContentProvider(FIX_SCHEME, {
+				provideTextDocumentContent: (uri) => this.fixPreviews.get(uri.query) ?? '',
+			}),
+			// NEW: back in the window (maybe after approving a fix on the website): any fix to offer?
+			vscode.window.onDidChangeWindowState((state) => {
+				if (state.focused) {
+					void this.lookForFixes();
+				}
+			}),
 		);
 	}
 
@@ -147,6 +174,11 @@ export class Controller implements vscode.Disposable {
 
 	// NEW: the website sent us back here with a one-time code: <editor>://<publisher>.vibe-deploy/auth?code=...&state=...
 	async handleUri(uri: vscode.Uri): Promise<void> {
+		// NEW (fixes to your files): the website's "Apply in VS Code" button opens <editor>://<extension>/fixes?deployment=..
+		if (uri.path === '/fixes') {
+			await this.openFixesLink(new URLSearchParams(uri.query));
+			return;
+		}
 		if (uri.path !== '/auth') {
 			return;
 		}
@@ -356,6 +388,7 @@ export class Controller implements vscode.Disposable {
 		const onEvent = (uri: vscode.Uri) => this.noticed(uri);
 		this.watcher = vscode.Disposable.from(watcher, watcher.onDidChange(onEvent), watcher.onDidCreate(onEvent), watcher.onDidDelete(onEvent));
 		this.log.info(`Watching ${link.folder}`);
+		void this.lookForFixes(true); // NEW (fixes to your files): a fix approved while VS Code was closed
 	}
 
 	private stopWatching(): void {
@@ -411,6 +444,14 @@ export class Controller implements vscode.Disposable {
 			this.checking = false;
 		}
 		if (changes.total === 0 || signature === this.dismissed) {
+			this.afterBusy();
+			return;
+		}
+		// NEW (fixes to your files): the only changes are the fix we just put in: don't ask to redeploy for that alone.
+		// It goes along with the next real change
+		const changedPaths = [...changes.added, ...changes.changed, ...changes.deleted];
+		if (this.appliedFixPaths.size > 0 && changedPaths.every((changed) => this.appliedFixPaths.has(changed))) {
+			this.dismissed = signature;
 			this.afterBusy();
 			return;
 		}
@@ -497,6 +538,7 @@ export class Controller implements vscode.Disposable {
 			}
 			const started = await api.sendChanges(link.projectId, built.form);
 			this.dismissed = '';
+			this.appliedFixPaths.clear(); // NEW: they are in this version now
 			this.log.info(`Sent ${countWords(changes.total)} as version ${started.version} (deployment #${started.deployment_id})`);
 			this.setStatus({ kind: 'deploying', deploymentId: started.deployment_id });
 			return await this.follow(api, link, started.deployment_id, started.version);
@@ -543,6 +585,7 @@ export class Controller implements vscode.Disposable {
 			}
 			if (deployment.status === 'live') {
 				this.setStatus({ kind: 'live', deploymentId, version });
+				void this.offerFixes(deploymentId); // NEW (fixes to your files)
 				void vscode.window.showInformationMessage(`Version ${version} of ${link.projectName} is live.`, 'Open app').then((choice) => {
 					if (choice === 'Open app' && deployment.url) {
 						void this.openBrowser(deployment.url);
@@ -576,6 +619,201 @@ export class Controller implements vscode.Disposable {
 			return;
 		}
 		await this.openBrowser(`${this.websiteUrl}/projects/${link.projectId}`);
+	}
+
+	// ---------- fixes to your files ----------
+
+	// NEW: the deployments whose fixes the user already answered (Apply, No thanks, or their files had it)
+	private handledFixes(): number[] {
+		return this.context.globalState.get<number[]>(FIXES_KEY, []);
+	}
+
+	private async markFixesHandled(deploymentId: number): Promise<void> {
+		const handled = this.handledFixes().filter((id) => id !== deploymentId);
+		handled.push(deploymentId);
+		await this.context.globalState.update(FIXES_KEY, handled.slice(-200));
+	}
+
+	// NEW: the project's newest live deployment: did it use a fix the user hasn't answered yet?
+	// first = when watching starts; otherwise (the window came back) at most once a minute
+	async lookForFixes(first = false): Promise<void> {
+		const link = this.link();
+		if (!link || !this.watcher || !(await this.token())) {
+			return;
+		}
+		if (!first && Date.now() - this.lastFixLook < FIX_LOOK_EVERY_MS) {
+			return;
+		}
+		this.lastFixLook = Date.now();
+		try {
+			const deployments = await (await this.api()).projectDeployments(link.projectId);
+			const live = deployments.find((deployment) => deployment.status === 'live');
+			if (live && !this.handledFixes().includes(live.id)) {
+				await this.offerFixes(live.id);
+			}
+		} catch (error) {
+			this.log.warn(`Couldn't look for fixes: ${messageOf(error)}`);
+		}
+	}
+
+	// NEW: from the website's "Apply in VS Code" button
+	private async openFixesLink(query: URLSearchParams): Promise<void> {
+		const deploymentId = Number(query.get('deployment'));
+		const projectId = Number(query.get('project'));
+		if (!Number.isInteger(deploymentId) || deploymentId <= 0) {
+			return;
+		}
+		if (!(await this.token())) {
+			void vscode.window.showInformationMessage('Sign in to Vibe Deploy first, then click Apply in VS Code again.', 'Sign in').then((choice) => {
+				if (choice === 'Sign in') {
+					void this.signIn();
+				}
+			});
+			return;
+		}
+		const link = this.link();
+		if (!link || (projectId && link.projectId !== projectId)) {
+			void vscode.window.showInformationMessage(
+				'Open the folder of that project in this window (and link it), then click Apply in VS Code again.');
+			return;
+		}
+		await this.offerFixes(deploymentId, true);
+	}
+
+	// NEW: "Vibe Deploy fixed api.php so your app works. Put the fix in your files too?"
+	// asked = the user clicked Apply in VS Code, so also say when there is nothing to do
+	async offerFixes(deploymentId: number, asked = false): Promise<void> {
+		const link = this.link();
+		if (!link || this.offeringFixes || (!asked && this.handledFixes().includes(deploymentId))) {
+			return;
+		}
+		this.offeringFixes = true;
+		try {
+			const fixes = await (await this.api()).fixes(deploymentId);
+			if (fixes.project_id !== link.projectId || fixes.files.length === 0) {
+				if (asked) {
+					void vscode.window.showInformationMessage('That deployment has no fixes of ours to apply.');
+				}
+				return;
+			}
+			if (fixes.status !== 'live' && !asked) {
+				return;
+			}
+			const plans: { file: FixedFile; uri: vscode.Uri; text: string }[] = [];
+			const missing: string[] = [];
+			const conflicts: string[] = [];
+			for (const file of fixes.files) {
+				const full = fileOnDisk(link.folder, file.local_path);
+				let current: string | undefined;
+				if (full) {
+					try {
+						current = await fs.readFile(full, 'utf8');
+					} catch {
+						current = undefined;
+					}
+				}
+				if (!full || current === undefined) {
+					missing.push(file.local_path);
+					continue;
+				}
+				const next = planFile(current, file);
+				if (next === null) {
+					conflicts.push(file.local_path);
+				} else if (next !== 'same') {
+					plans.push({ file, uri: vscode.Uri.file(full), text: next });
+				}
+			}
+			if (plans.length === 0 && missing.length === 0 && conflicts.length === 0) {
+				await this.markFixesHandled(deploymentId);
+				if (asked) {
+					void vscode.window.showInformationMessage('Your files already have this fix. Nothing to change.');
+				}
+				return;
+			}
+			if (missing.length > 0 || conflicts.length > 0) {
+				const parts: string[] = [];
+				if (missing.length > 0) {
+					parts.push(`${listWords(missing)} isn't in this folder`);
+				}
+				if (conflicts.length > 0) {
+					parts.push(`${listWords(conflicts)} changed where we fixed it`);
+				}
+				const choice = await this.askFix(
+					`Vibe Deploy fixed your app, but we didn't change your files: ${parts.join(', and ')}. Download the fixed file from the website and compare.`,
+					['Open the website']);
+				if (choice === 'Open the website') {
+					await this.openBrowser(`${this.websiteUrl}/projects/${link.projectId}/deployments/${deploymentId}/success`);
+				}
+				return;
+			}
+			const names = listWords(plans.map((plan) => plan.file.local_path));
+			const why = plans[0].file.explanation ? ` ${plans[0].file.explanation}` : '';
+			let answer = await this.askFix(`Vibe Deploy fixed ${names} so your app works.${why} Put the fix in your files too?`, [APPLY_FIX, SEE_FIX, SKIP_FIX]);
+			if (answer === SEE_FIX) {
+				await this.showFixes(deploymentId, plans);
+				answer = await this.askFix(`Put the fix to ${names} in your files?`, [APPLY_FIX, SKIP_FIX]);
+			}
+			if (answer === APPLY_FIX) {
+				await this.applyFixes(plans);
+				await this.markFixesHandled(deploymentId);
+				void vscode.window.showInformationMessage(
+					`Done: ${names} ${plans.length > 1 ? 'have' : 'has'} the fix. Undo with Cmd/Ctrl+Z if you change your mind. Your next redeploy includes it.`);
+			} else if (answer === SKIP_FIX) {
+				await this.markFixesHandled(deploymentId); // closed without answering: asked again another time
+			}
+		} catch (error) {
+			if (error instanceof ApiError && error.status === 401) {
+				await this.signedOutByServer();
+			} else if (asked || error instanceof FixError) {
+				void vscode.window.showErrorMessage(messageOf(error));
+			} else {
+				this.log.warn(`Couldn't check for fixes: ${messageOf(error)}`);
+			}
+		} finally {
+			this.offeringFixes = false;
+		}
+	}
+
+	// NEW: "See the change": VS Code's side-by-side view, your file on the left, with our fix on the right
+	private async showFixes(deploymentId: number, plans: { file: FixedFile; uri: vscode.Uri; text: string }[]): Promise<void> {
+		for (const plan of plans) {
+			const key = `${deploymentId}:${plan.file.local_path}`;
+			this.fixPreviews.set(key, plan.text);
+			const fixed = vscode.Uri.from({ scheme: FIX_SCHEME, path: '/' + plan.file.local_path, query: key });
+			const name = nodePath.basename(plan.file.local_path);
+			await vscode.commands.executeCommand('vscode.diff', plan.uri, fixed, `${name}: your file ↔ with our fix`, { preview: plans.length === 1 });
+		}
+	}
+
+	// NEW: one edit per file, so Cmd/Ctrl+Z undoes it like any other change; then saved
+	private async applyFixes(plans: { file: FixedFile; uri: vscode.Uri; text: string }[]): Promise<void> {
+		const edit = new vscode.WorkspaceEdit();
+		const documents: vscode.TextDocument[] = [];
+		for (const plan of plans) {
+			const document = await vscode.workspace.openTextDocument(plan.uri);
+			// open with unsaved changes: work from what's in the editor, so those changes aren't lost
+			let text = plan.text;
+			if (document.isDirty) {
+				const next = planFile(document.getText(), plan.file);
+				if (next === null) {
+					throw new FixError(`${plan.file.local_path} has unsaved changes where we fixed it. Save or undo them, then try again.`);
+				}
+				if (next === 'same') {
+					continue;
+				}
+				text = next;
+			}
+			documents.push(document);
+			const whole = new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length));
+			edit.replace(plan.uri, whole, text);
+			this.appliedFixPaths.add(plan.file.local_path);
+		}
+		if (!(await vscode.workspace.applyEdit(edit))) {
+			throw new Error('VS Code refused the change');
+		}
+		for (const document of documents) {
+			await document.save();
+		}
 	}
 
 	// NEW: clicking the status bar: the page that matches what it says
@@ -668,9 +906,12 @@ export class Controller implements vscode.Disposable {
 	}
 }
 
+// NEW (fixes to your files): a reason in plain words, shown as it is
+export class FixError extends Error {}
+
 // NEW: plain words for any error (ApiError already has them)
 export function messageOf(error: unknown): string {
-	if (error instanceof ApiError) {
+	if (error instanceof ApiError || error instanceof FixError) {
 		return error.message;
 	}
 	if (error instanceof Error && 'code' in error && (error as NodeJS.ErrnoException).code === 'ENOENT') {

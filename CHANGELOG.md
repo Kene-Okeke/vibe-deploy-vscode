@@ -1,5 +1,10 @@
 # Change log
 
+## 0.1.2
+
+- When Vibe Deploy fixed something to make your app work (a fix you approved on the website), the extension offers to put the same fix in your own files: **Apply**, **See the change** (side by side) or **No thanks**. Apply is one edit you can undo with Cmd/Ctrl+Z, and it never overwrites other changes you made to that file.
+- The website's **Apply in VS Code** button opens the offer straight away.
+
 ## 0.1.1
 
 - The "Redeploy?" question is now a yellow and black Vibe Deploy card in the Explorer sidebar.

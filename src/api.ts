@@ -1,5 +1,6 @@
 // NEW: everything the extension asks the Vibe Deploy server. Plain Node fetch (no VS Code),
 // so the tests can point it at a pretend server. The token only ever travels in the Authorization header.
+import { DeploymentFixes } from './fixes';
 import { ManifestFile } from './scan';
 
 export type DeploymentStatus = 'queued' | 'building' | 'live' | 'failed';
@@ -134,5 +135,15 @@ export class Api {
 
 	deployment(deploymentId: number): Promise<Deployment> {
 		return this.request('GET', `/api/v1/deployments/${deploymentId}`);
+	}
+
+	// NEW (fixes to your files): the project's deployments, newest first
+	projectDeployments(projectId: number): Promise<Deployment[]> {
+		return this.request('GET', `/api/v1/projects/${projectId}/deployments`);
+	}
+
+	// NEW (fixes to your files): the fixes a deployment used, file by file, with where each file is in the project
+	fixes(deploymentId: number): Promise<DeploymentFixes> {
+		return this.request('GET', `/api/v1/deployments/${deploymentId}/fixes`);
 	}
 }

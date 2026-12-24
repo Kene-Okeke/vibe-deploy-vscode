@@ -27,6 +27,9 @@ export class MockApi {
 		body: { project_id: 7, version: 2, source_id: 20, deployment_id: 55, deployment_status: 'queued' },
 	};
 	deploymentStatuses: string[] = ['building', 'live']; // answered one after the other, the last one repeats
+	// NEW (fixes to your files)
+	deploymentList: { id: number; project_id: number; status: string }[] = [];
+	fixes = new Map<number, unknown>(); // deployment id -> GET .../fixes answer
 
 	async start(): Promise<void> {
 		this.server = http.createServer((request, response) => {
@@ -91,6 +94,14 @@ export class MockApi {
 		}
 		if (method === 'POST' && path === '/api/v1/projects/7/versions/patch') {
 			return [this.patchAnswer.status, this.patchAnswer.body];
+		}
+		if (method === 'GET' && path === '/api/v1/projects/7/deployments') {
+			return [200, this.deploymentList];
+		}
+		const fixes = /^\/api\/v1\/deployments\/(\d+)\/fixes$/.exec(path);
+		if (method === 'GET' && fixes) {
+			const id = Number(fixes[1]);
+			return [200, this.fixes.get(id) ?? { deployment_id: id, project_id: 7, status: 'live', source: 'vscode', root: '', files: [] }];
 		}
 		if (method === 'GET' && path === '/api/v1/deployments/55') {
 			const status = this.deploymentStatuses.length > 1 ? this.deploymentStatuses.shift()! : this.deploymentStatuses[0];
