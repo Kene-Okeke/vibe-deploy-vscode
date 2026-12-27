@@ -1,5 +1,12 @@
 # Change log
 
+## 0.1.3
+
+- **Put a new app online from the editor.** When the app in your folder looks ready (it runs on your computer, nothing shows an error, and you've worked on it for a while), a card asks *"Your app looks ready to go live. Put it online?"* One click uploads it, puts it live and links the folder. No ZIP, no website.
+- **Vibe Deploy: Put this folder online** does the same whenever you like.
+- A folder that's already one of your apps is linked instead, so it's never uploaded twice.
+- Asks at most twice per folder, a few days apart, and never again after **Don't ask for this folder**.
+
 ## 0.1.2
 
 - When Vibe Deploy fixed something to make your app work (a fix you approved on the website), the extension offers to put the same fix in your own files: **Apply**, **See the change** (side by side) or **No thanks**. Apply is one edit you can undo with Cmd/Ctrl+Z, and it never overwrites other changes you made to that file.
