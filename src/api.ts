@@ -25,6 +25,16 @@ export interface VersionStarted {
 	deployment_status: DeploymentStatus;
 }
 
+// NEW (first deploy from VS Code): the answer to POST /api/v1/projects
+export interface ProjectStarted {
+	project_id: number;
+	project_name: string;
+	subdomain?: string | null;
+	source_id: number;
+	deployment_id: number;
+	deployment_status: DeploymentStatus;
+}
+
 export interface Deployment {
 	id: number;
 	project_id: number;
@@ -131,6 +141,16 @@ export class Api {
 	// NEW: send only what changed. 409 means someone made a newer version meanwhile
 	sendChanges(projectId: number, form: FormData): Promise<VersionStarted> {
 		return this.request('POST', `/api/v1/projects/${projectId}/versions/patch`, form);
+	}
+
+	// NEW (first deploy from VS Code): a new project from a ZIP of the folder, deployed straight away.
+	// The same request as the website's ZIP upload, marked as coming from VS Code
+	createProject(name: string, zip: Buffer): Promise<ProjectStarted> {
+		const form = new FormData();
+		form.append('project_name', name);
+		form.append('source', 'vscode');
+		form.append('file', new Blob([new Uint8Array(zip)], { type: 'application/zip' }), 'project.zip');
+		return this.request('POST', '/api/v1/projects', form);
 	}
 
 	deployment(deploymentId: number): Promise<Deployment> {

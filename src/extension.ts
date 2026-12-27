@@ -14,6 +14,7 @@ export function activate(context: vscode.ExtensionContext): { controller: Contro
 		vscode.commands.registerCommand('vibeDeploy.redeployNow', () => controller.redeploy()),
 		vscode.commands.registerCommand('vibeDeploy.openProject', () => controller.openProject()),
 		vscode.commands.registerCommand('vibeDeploy.openStatusPage', () => controller.openStatusPage()),
+		vscode.commands.registerCommand('vibeDeploy.putOnline', () => controller.putOnline()), // NEW (first deploy)
 		vscode.window.registerUriHandler({ handleUri: (uri) => controller.handleUri(uri) }),
 	);
 	void controller.refresh();
