@@ -2,15 +2,30 @@
 
 Change your app, save, and it's live. No terminal, no Git, no ZIP files.
 
-This extension connects the folder you're working in to your app on [Vibe Deploy](https://vibedeploy.org). When you save changes, it asks if you want to redeploy. Click **Redeploy** and your new version goes live a minute or two later. Every version is kept on Vibe Deploy, so you can always go back to an earlier one on the website.
+This extension puts the folder you're working in online with [Vibe Deploy](https://vibedeploy.org), and keeps it up to date. When you save changes, it asks if you want to redeploy. Click **Redeploy** and your new version goes live a minute or two later. Every version is kept on Vibe Deploy, so you can always go back to an earlier one on the website.
 
 It works in **VS Code**, **Cursor** and **Windsurf**.
 
 ## Before you start
 
-You need a Vibe Deploy account and an app you've already deployed once from the website (upload a ZIP on [vibedeploy.org](https://vibedeploy.org)). The extension updates apps you already have. It doesn't create new ones.
+You need a Vibe Deploy account. You can make one for free on [vibedeploy.org](https://vibedeploy.org).
 
-## Get started (about 1 minute)
+## Put a new app online
+
+When your app is ready, a yellow Vibe Deploy card asks *"Your app looks ready to go live. Put my-app online with Vibe Deploy?"* Click **Put it online**. A minute or two later it's live, and the folder is linked, so every save after that offers to update it.
+
+The card only shows up when your app looks ready, so you're not asked too early:
+
+- the folder holds an app we can host (a website, or a Node, Python or PHP app)
+- it has run or built on your computer without crashing (for example `npm run dev`, `npm run build` or `python app.py`)
+- nothing shows as an error in the Problems panel
+- you've been working on it for at least half an hour
+
+It asks at most twice per folder, a few days apart. **Don't ask for this folder** stops it for good. You can also put any folder online yourself with **Vibe Deploy: Put this folder online**.
+
+If the folder is an app you already uploaded on the website, the card offers to **link** it instead, so you never end up with the same app twice.
+
+## Already on Vibe Deploy? Link your app (about 1 minute)
 
 1. **Open your app's folder.** Use *File → Open Folder…* and pick the folder you zipped and uploaded.
 2. **Sign in.** Click **Vibe Deploy: Sign in** in the bar at the bottom of the window. Your browser opens. Click **Allow**, and the browser sends you back to the editor. You never copy or paste anything.

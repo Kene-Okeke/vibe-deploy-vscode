@@ -12,6 +12,8 @@ import { challengeOf, makeState, makeVerifier } from './pkce';
 import { RedeployPrompt } from './prompt';
 import { QuietTimer, QUIET_MS } from './quiet';
 import { Changes, compareWithManifest, countWords, LocalFile, looksLikeProject, scanFolder, signatureOf } from './scan';
+import { findApp, FolderRecord, hasRunSigns, isRunCommand, newRecord, RUN_OK_MS, shouldSuggest } from './ready';
+import { makeZip, MAX_FILES, MAX_TOTAL_BYTES, ZipEntry } from './zip';
 
 // NEW: where things are kept. The token lives only in SecretStorage (the computer's password store);
 // the link lives in this window's workspace state, so nothing is ever written into the user's project
@@ -22,6 +24,11 @@ const LINK_KEY = 'vibeDeploy.link';              // { projectId, projectName, fo
 const FIXES_KEY = 'vibeDeploy.fixesHandled';     // NEW (fixes to your files): deployments whose fixes the user answered
 const FIX_SCHEME = 'vibedeploy-fix';             // NEW: the read-only "with our fix" side of See the change
 const FIX_LOOK_EVERY_MS = 60 * 1000;             // NEW: when the window comes back, look for new fixes at most once a minute
+const SUGGEST_KEY = 'vibeDeploy.suggest';        // NEW (first deploy): folder path -> what we know about it (ready.ts)
+const PENDING_DEPLOY_KEY = 'vibeDeploy.pendingDeploy'; // NEW: the folder to put online once the sign-in finishes
+const MAX_FOLDERS_REMEMBERED = 100;
+const MATCH_SHARE = 0.6;      // NEW: a folder with 60% of a project's files is that project
+const MATCH_PROJECTS = 10;    // NEW: how many of the user's projects we compare a folder with
 const SIGN_IN_MINUTES = 10;
 const POLL_MS = 3000;
 const POLL_GIVE_UP_MS = 45 * 60 * 1000;
@@ -49,6 +56,26 @@ export const APPLY_FIX = 'Apply';
 export const SEE_FIX = 'See the change';
 export const SKIP_FIX = 'No thanks';
 
+// NEW (first deploy from VS Code): the answers to "Your app looks ready to go live. Put it online?"
+export const PUT_ONLINE = 'Put it online';
+export const LINK_IT = 'Link it';
+export const NEVER_ASK = "Don't ask for this folder";
+
+// NEW: what VS Code 1.93+ tells us about commands run in its terminal. Older editors don't have it, so it is optional
+interface ShellExecution {
+	commandLine: { value: string };
+	cwd?: vscode.Uri;
+}
+interface ShellExecutionEvent {
+	execution: ShellExecution;
+	terminal: vscode.Terminal;
+	exitCode?: number;
+}
+interface ShellEvents {
+	onDidStartTerminalShellExecution?: vscode.Event<ShellExecutionEvent>;
+	onDidEndTerminalShellExecution?: vscode.Event<ShellExecutionEvent>;
+}
+
 type StatusState =
 	| { kind: 'signedOut' }
 	| { kind: 'notLinked' }
@@ -75,12 +102,22 @@ export class Controller implements vscode.Disposable {
 	private fixPreviews = new Map<string, string>(); // NEW: the text shown on the "with our fix" side
 	private offeringFixes = false; // NEW: the fix question is on screen
 	private lastFixLook = 0;
+	// NEW (first deploy from VS Code)
+	private suggestQuiet: QuietTimer;
+	private suggestFolder: string | undefined; // the folder saved in last
+	private suggesting = false;                // the "Put it online?" question is on screen
+	private runs = new Map<ShellExecution, { folder: string; timer: ReturnType<typeof setTimeout> }>();
+	private recordWrites: Promise<unknown> = Promise.resolve(); // one write at a time, so a slow one can't undo a newer one
 
 	// NEW: these can be swapped by the tests (the question, the browser, the waits)
 	ask: (message: string) => Thenable<string | undefined> = (message) =>
 		this.prompt.ask(message, [REDEPLOY, NOT_NOW, ALWAYS]);
 	openBrowser: (url: string) => Thenable<boolean> = (url) => vscode.env.openExternal(vscode.Uri.parse(url));
 	pollMs = POLL_MS;
+	// NEW (first deploy from VS Code): the question and the clock, swapped by the tests
+	askSuggest: (message: string, buttons: string[]) => Thenable<string | undefined> = (message, buttons) =>
+		this.prompt.ask(message, buttons);
+	now: () => number = () => Date.now();
 	// NEW (fixes to your files): the question, swapped by the tests
 	askFix: (message: string, buttons: string[]) => Thenable<string | undefined> = (message, buttons) =>
 		vscode.window.showInformationMessage(message, ...buttons);
@@ -89,7 +126,9 @@ export class Controller implements vscode.Disposable {
 		this.log = vscode.window.createOutputChannel('Vibe Deploy', { log: true });
 		this.status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
 		this.quiet = new QuietTimer(() => void this.checkForChanges(), quietMs);
+		this.suggestQuiet = new QuietTimer(() => void this.checkSuggestion(), quietMs);
 		this.prompt = new RedeployPrompt(context.extensionUri);
+		const shell = vscode.window as unknown as ShellEvents;
 		this.disposables.push(
 			this.prompt,
 			this.log,
@@ -118,13 +157,24 @@ export class Controller implements vscode.Disposable {
 					void this.lookForFixes();
 				}
 			}),
+			// NEW (first deploy from VS Code): a save in a folder that isn't on Vibe Deploy yet
+			vscode.workspace.onDidSaveTextDocument((document) => this.savedElsewhere(document.uri)),
 		);
+		// NEW: the app was run or built in the terminal (VS Code 1.93 and newer)
+		if (shell.onDidStartTerminalShellExecution && shell.onDidEndTerminalShellExecution) {
+			this.disposables.push(
+				shell.onDidStartTerminalShellExecution((event) => this.commandStarted(event)),
+				shell.onDidEndTerminalShellExecution((event) => this.commandEnded(event)),
+			);
+		}
 	}
 
 	// NEW: the tests use a much shorter wait than 15 seconds
 	useQuietMs(quietMs: number): void {
 		this.quiet.dispose();
 		this.quiet = new QuietTimer(() => void this.checkForChanges(), quietMs);
+		this.suggestQuiet.dispose();
+		this.suggestQuiet = new QuietTimer(() => void this.checkSuggestion(), quietMs);
 	}
 
 	// ---------- settings ----------
@@ -208,6 +258,14 @@ export class Controller implements vscode.Disposable {
 			await this.context.secrets.store(TOKEN_KEY + pending.apiUrl, answer.access_token);
 			this.log.info(`Signed in as ${answer.username}`);
 			await this.refresh();
+			// NEW (first deploy from VS Code): they clicked Put it online before signing in: carry on
+			const pendingDeploy = this.context.globalState.get<{ folder: string; at: number }>(PENDING_DEPLOY_KEY);
+			await this.context.globalState.update(PENDING_DEPLOY_KEY, undefined);
+			if (pendingDeploy && this.now() - pendingDeploy.at < SIGN_IN_MINUTES * 60 * 1000 && this.isOpen(pendingDeploy.folder)) {
+				void vscode.window.showInformationMessage(`Signed in to Vibe Deploy as ${answer.username}. Putting your app online now.`);
+				void this.putOnline(pendingDeploy.folder);
+				return;
+			}
 			if (this.link()) {
 				void vscode.window.showInformationMessage(`Signed in to Vibe Deploy as ${answer.username}.`);
 			} else {
@@ -285,10 +343,11 @@ export class Controller implements vscode.Disposable {
 			return;
 		}
 		if (projects.length === 0) {
+			// CHANGED (first deploy from VS Code): put it online from here, no website needed
 			const choice = await vscode.window.showInformationMessage(
-				'You have no Vibe Deploy projects yet. Deploy your app once on the website, then link it here.', 'Open website');
-			if (choice === 'Open website') {
-				await this.openBrowser(`${this.websiteUrl}/projects/new`);
+				'You have no Vibe Deploy projects yet. Put this folder online now?', PUT_ONLINE);
+			if (choice === PUT_ONLINE) {
+				await this.putOnline(folder.uri.fsPath);
 			}
 			return;
 		}
@@ -586,7 +645,11 @@ export class Controller implements vscode.Disposable {
 			if (deployment.status === 'live') {
 				this.setStatus({ kind: 'live', deploymentId, version });
 				void this.offerFixes(deploymentId); // NEW (fixes to your files)
-				void vscode.window.showInformationMessage(`Version ${version} of ${link.projectName} is live.`, 'Open app').then((choice) => {
+				// CHANGED (first deploy from VS Code): the first version gets its own words
+				const liveWords = version === 1
+					? `${link.projectName} is live! When you save changes, Vibe Deploy will offer to update it.`
+					: `Version ${version} of ${link.projectName} is live.`;
+				void vscode.window.showInformationMessage(liveWords, 'Open app').then((choice) => {
 					if (choice === 'Open app' && deployment.url) {
 						void this.openBrowser(deployment.url);
 					}
@@ -595,7 +658,10 @@ export class Controller implements vscode.Disposable {
 			}
 			if (deployment.status === 'failed') {
 				this.setStatus({ kind: 'failed', deploymentId, version, reason: deployment.reason ?? undefined });
-				void vscode.window.showErrorMessage(`Version ${version} of ${link.projectName} failed to deploy.`, 'See why').then((choice) => {
+				const failedWords = version === 1
+					? `${link.projectName} couldn't go live yet. See why, and what to do next.`
+					: `Version ${version} of ${link.projectName} failed to deploy.`;
+				void vscode.window.showErrorMessage(failedWords, 'See why').then((choice) => {
 					if (choice === 'See why') {
 						void this.openStatusPage();
 					}
@@ -604,6 +670,303 @@ export class Controller implements vscode.Disposable {
 			}
 		}
 		return undefined; // still building after 45 minutes: the status bar keeps linking to the progress page
+	}
+
+	// ---------- first deploy from VS Code ----------
+
+	private isOpen(folder: string): boolean {
+		return (vscode.workspace.workspaceFolders ?? []).some((open) => open.uri.fsPath === folder);
+	}
+
+	// NEW: what we remember about each folder, in the editor's own storage (never in the project)
+	private records(): Record<string, FolderRecord> {
+		return this.context.globalState.get<Record<string, FolderRecord>>(SUGGEST_KEY, {});
+	}
+
+	// NEW: changes are queued: each one reads what the one before it wrote
+	private updateRecord(folder: string, change: (record: FolderRecord) => FolderRecord): Promise<FolderRecord> {
+		const write = this.recordWrites.then(async () => {
+			const records = { ...this.records() };
+			const record = change(records[folder] ?? newRecord(this.now()));
+			records[folder] = record;
+			// only the newest folders are kept, so this never grows without end
+			const kept = Object.entries(records).sort((a, b) => b[1].firstSeenAt - a[1].firstSeenAt).slice(0, MAX_FOLDERS_REMEMBERED);
+			await this.context.globalState.update(SUGGEST_KEY, Object.fromEntries(kept));
+			return record;
+		});
+		this.recordWrites = write.catch(() => undefined);
+		return write;
+	}
+
+	// NEW: a file was saved. In a folder that isn't on Vibe Deploy yet, remember it and look again when the saving stops
+	savedElsewhere(uri: vscode.Uri): void {
+		if (uri.scheme !== 'file') {
+			return;
+		}
+		const folder = vscode.workspace.getWorkspaceFolder(uri)?.uri.fsPath;
+		if (!folder || this.link()?.folder === folder) {
+			return; // a linked folder gets the "Redeploy?" question instead
+		}
+		const relative = nodePath.relative(folder, uri.fsPath).split(nodePath.sep).join('/');
+		if (!relative || relative.startsWith('..') || isIgnored(relative)) {
+			return;
+		}
+		void this.updateRecord(folder, (record) => record);
+		this.suggestFolder = folder;
+		this.suggestQuiet.poke();
+	}
+
+	// NEW: the folder a terminal command ran in
+	private folderOfCommand(event: ShellExecutionEvent): string | undefined {
+		const cwd = event.execution.cwd;
+		if (cwd) {
+			return vscode.workspace.getWorkspaceFolder(cwd)?.uri.fsPath;
+		}
+		const folders = vscode.workspace.workspaceFolders ?? [];
+		return folders.length === 1 ? folders[0].uri.fsPath : undefined;
+	}
+
+	// NEW: npm run dev, npm run build, python app.py... started. Still running after 20 seconds = it started fine
+	commandStarted(event: ShellExecutionEvent): void {
+		if (!isRunCommand(event.execution.commandLine.value)) {
+			return;
+		}
+		const folder = this.folderOfCommand(event);
+		if (!folder) {
+			return;
+		}
+		const timer = setTimeout(() => {
+			this.runs.delete(event.execution);
+			void this.markRan(folder);
+		}, RUN_OK_MS);
+		this.runs.set(event.execution, { folder, timer });
+	}
+
+	// NEW: it finished: a build that ended without an error counts; a crash in the first 20 seconds doesn't
+	commandEnded(event: ShellExecutionEvent): void {
+		const run = this.runs.get(event.execution);
+		if (!run) {
+			return;
+		}
+		clearTimeout(run.timer);
+		this.runs.delete(event.execution);
+		if (event.exitCode === 0) {
+			void this.markRan(run.folder);
+		}
+	}
+
+	async markRan(folder: string): Promise<void> {
+		await this.updateRecord(folder, (record) => ({ ...record, ranOk: true }));
+		this.log.info(`The app in ${folder} ran on this computer`);
+	}
+
+	// NEW: errors showing in the Problems panel for this folder (installed packages don't count)
+	private errorsIn(folder: string): number {
+		let count = 0;
+		for (const [uri, diagnostics] of vscode.languages.getDiagnostics()) {
+			if (uri.scheme !== 'file') {
+				continue;
+			}
+			const relative = nodePath.relative(folder, uri.fsPath).split(nodePath.sep).join('/');
+			if (!relative || relative.startsWith('..') || nodePath.isAbsolute(relative) || isIgnored(relative)) {
+				continue;
+			}
+			count += diagnostics.filter((diagnostic) => diagnostic.severity === vscode.DiagnosticSeverity.Error).length;
+		}
+		return count;
+	}
+
+	// NEW: is this folder already one of their projects (uploaded on the website before)? Then link it, don't make another
+	private async matchingProject(folder: string): Promise<Project | undefined> {
+		const api = await this.api();
+		const projects = (await api.projects()).slice(0, MATCH_PROJECTS);
+		if (projects.length === 0) {
+			return undefined;
+		}
+		const local = await scanFolder(folder);
+		let best: Project | undefined;
+		let bestShare = 0;
+		for (const project of projects) {
+			let manifest: Manifest;
+			try {
+				manifest = await api.latestManifest(project.id);
+			} catch {
+				continue; // no versions yet, or a hiccup: not this one
+			}
+			if (Object.keys(manifest.files).length === 0) {
+				continue;
+			}
+			const check = looksLikeProject(manifest.files, local, MATCH_SHARE);
+			if (check.matches && check.share > bestShare) {
+				best = project;
+				bestShare = check.share;
+			}
+		}
+		return best;
+	}
+
+	// NEW: the saving stopped in a folder that isn't on Vibe Deploy. If the app looks ready, suggest putting it online
+	async checkSuggestion(): Promise<void> {
+		const folder = this.suggestFolder;
+		if (!folder || !this.isOpen(folder) || this.link()?.folder === folder) {
+			return;
+		}
+		if (this.suggesting || this.asking || this.deploying || this.prompt.isShown) {
+			return;
+		}
+		this.suggesting = true;
+		try {
+			await this.recordWrites; // the save that brought us here is written down first
+			const record = this.records()[folder] ?? newRecord(this.now());
+			const facts = {
+				app: await findApp(folder),
+				ranOk: record.ranOk || (await hasRunSigns(folder)),
+				errors: this.errorsIn(folder),
+			};
+			if (!shouldSuggest(record, facts, this.now())) {
+				return;
+			}
+			await this.updateRecord(folder, (current) => ({ ...current, asked: current.asked + 1, lastAskedAt: this.now() }));
+			// signed in: it may already be one of their projects
+			let match: Project | undefined;
+			if (await this.token()) {
+				try {
+					match = await this.matchingProject(folder);
+				} catch (error) {
+					this.log.warn(`Couldn't compare with your projects: ${messageOf(error)}`);
+				}
+			}
+			if (match) {
+				const answer = await this.askSuggest(
+					`This folder looks like ${match.name} on Vibe Deploy. Link it, so you can update your app whenever you save?`,
+					[LINK_IT, NOT_NOW, NEVER_ASK]);
+				if (answer === LINK_IT) {
+					if (await this.linkTo(match, folder, false)) {
+						this.quiet.poke(); // changes since its last version: ask to redeploy them
+					}
+				} else if (answer === NEVER_ASK) {
+					await this.updateRecord(folder, (current) => ({ ...current, never: true }));
+				}
+				return;
+			}
+			const answer = await this.askSuggest(
+				`Your app looks ready to go live. Put ${facts.app!.name} online with Vibe Deploy? It takes about 2 minutes.`,
+				[PUT_ONLINE, NOT_NOW, NEVER_ASK]);
+			if (answer === PUT_ONLINE) {
+				await this.putOnline(folder);
+			} else if (answer === NEVER_ASK) {
+				await this.updateRecord(folder, (current) => ({ ...current, never: true }));
+			}
+		} catch (error) {
+			this.log.warn(`Couldn't check whether the app is ready: ${messageOf(error)}`);
+		} finally {
+			this.suggesting = false;
+		}
+	}
+
+	// NEW: every file the platform would keep, as a ZIP, or why it can't be sent
+	private async zipFolder(folder: string): Promise<{ zip: Buffer; error?: undefined } | { zip?: undefined; error: string }> {
+		const files = await scanFolder(folder);
+		const onWebsite = 'Upload a ZIP of your project on vibedeploy.org instead.';
+		if (files.size === 0) {
+			return { error: 'This folder has no files we can put online.' };
+		}
+		if (files.size > MAX_FILES) {
+			return { error: `Your project has more than ${MAX_FILES.toLocaleString('en')} files (not counting installed packages). ${onWebsite}` };
+		}
+		let total = 0;
+		for (const file of files.values()) {
+			total += file.size;
+		}
+		if (total > MAX_TOTAL_BYTES) {
+			return { error: `Your project is over ${MAX_TOTAL_BYTES / 1024 / 1024} MB (not counting installed packages). ${onWebsite}` };
+		}
+		const entries: ZipEntry[] = [];
+		for (const path of [...files.keys()].sort()) {
+			try {
+				entries.push({ path, bytes: await fs.readFile(nodePath.join(folder, ...path.split('/'))) });
+			} catch {
+				return { error: `${path} couldn't be read. It may have just been moved or deleted. Try again.` };
+			}
+		}
+		return { zip: makeZip(entries) };
+	}
+
+	// NEW: "Put it online" and "Vibe Deploy: Put this folder online": a new project from this folder, deployed
+	// straight away like a ZIP upload on the website, then linked so the next save offers to update it
+	async putOnline(folder?: string): Promise<Deployment | undefined> {
+		if (!folder) {
+			const picked = await this.pickFolder();
+			if (!picked) {
+				return undefined;
+			}
+			folder = picked.uri.fsPath;
+		}
+		if (this.link()?.folder === folder) {
+			return this.redeploy(); // it's on Vibe Deploy already
+		}
+		if (!(await this.token())) {
+			// sign in first; handleUri carries on from here when it's done
+			await this.context.globalState.update(PENDING_DEPLOY_KEY, { folder, at: this.now() });
+			await this.signIn();
+			return undefined;
+		}
+		if (this.deploying) {
+			void vscode.window.showInformationMessage('Vibe Deploy is already deploying. Wait for it to finish.');
+			return undefined;
+		}
+		this.deploying = true;
+		this.prompt.close();
+		let linkedInstead: Project | undefined;
+		try {
+			const api = await this.api();
+			// uploaded on the website before? Then it's that project: link it and send the latest changes
+			linkedInstead = await this.matchingProject(folder);
+			if (linkedInstead) {
+				return undefined; // handled after finally, once deploying is released
+			}
+			const app = await findApp(folder);
+			const name = app?.name ?? (nodePath.basename(folder) || 'my-app');
+			const zipped = await this.zipFolder(folder);
+			if (zipped.error !== undefined) {
+				void vscode.window.showErrorMessage(zipped.error);
+				return undefined;
+			}
+			const started = await vscode.window.withProgress(
+				{ location: vscode.ProgressLocation.Notification, title: `Putting ${name} online…` },
+				() => api.createProject(name, zipped.zip));
+			const link: Link = { projectId: started.project_id, projectName: started.project_name, folder };
+			await this.context.workspaceState.update(LINK_KEY, link);
+			this.dismissed = '';
+			this.cache = new Map();
+			this.log.info(`Put ${folder} online as ${started.project_name} (#${started.project_id}, deployment #${started.deployment_id})`);
+			await this.refresh();
+			this.setStatus({ kind: 'deploying', deploymentId: started.deployment_id });
+			return await this.follow(api, link, started.deployment_id, 1);
+		} catch (error) {
+			if (error instanceof ApiError && error.status === 401) {
+				await this.signedOutByServer();
+			} else {
+				if (this.link()?.folder === folder) {
+					this.setStatus({ kind: 'failed', reason: messageOf(error) });
+				}
+				void vscode.window.showErrorMessage(messageOf(error));
+			}
+			return undefined;
+		} finally {
+			this.deploying = false;
+			if (linkedInstead) {
+				void this.linkAndUpdate(linkedInstead, folder);
+			}
+			this.afterBusy();
+		}
+	}
+
+	private async linkAndUpdate(project: Project, folder: string): Promise<void> {
+		if (await this.linkTo(project, folder, false)) {
+			void vscode.window.showInformationMessage(`This folder is already ${project.name} on Vibe Deploy, so we linked it. Sending your latest changes.`);
+			await this.redeploy();
+		}
 	}
 
 	// ---------- browser pages ----------
@@ -900,6 +1263,10 @@ export class Controller implements vscode.Disposable {
 
 	dispose(): void {
 		this.stopWatching();
+		this.suggestQuiet.dispose();
+		for (const run of this.runs.values()) {
+			clearTimeout(run.timer);
+		}
 		for (const disposable of this.disposables) {
 			disposable.dispose();
 		}

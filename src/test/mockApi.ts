@@ -30,6 +30,12 @@ export class MockApi {
 	// NEW (fixes to your files)
 	deploymentList: { id: number; project_id: number; status: string }[] = [];
 	fixes = new Map<number, unknown>(); // deployment id -> GET .../fixes answer
+	// NEW (first deploy from VS Code): POST /api/v1/projects makes project 8 with deployment 56
+	createAnswer: { status: number; body: unknown } = {
+		status: 202,
+		body: { project_id: 8, project_name: 'shop', subdomain: 'shop', source_id: 30, deployment_id: 56, deployment_status: 'queued' },
+	};
+	newDeploymentStatuses: string[] = ['building', 'live'];
 
 	async start(): Promise<void> {
 		this.server = http.createServer((request, response) => {
@@ -102,6 +108,19 @@ export class MockApi {
 		if (method === 'GET' && fixes) {
 			const id = Number(fixes[1]);
 			return [200, this.fixes.get(id) ?? { deployment_id: id, project_id: 7, status: 'live', source: 'vscode', root: '', files: [] }];
+		}
+		if (method === 'POST' && path === '/api/v1/projects') {
+			return [this.createAnswer.status, this.createAnswer.body];
+		}
+		if (method === 'GET' && path === '/api/v1/projects/8') {
+			return [200, { id: 8, name: 'shop', subdomain: 'shop' }];
+		}
+		if (method === 'GET' && path === '/api/v1/projects/8/deployments') {
+			return [200, []];
+		}
+		if (method === 'GET' && path === '/api/v1/deployments/56') {
+			const status = this.newDeploymentStatuses.length > 1 ? this.newDeploymentStatuses.shift()! : this.newDeploymentStatuses[0];
+			return [200, { id: 56, project_id: 8, status, url: 'https://shop.example.test', reason: status === 'failed' ? 'It broke' : null }];
 		}
 		if (method === 'GET' && path === '/api/v1/deployments/55') {
 			const status = this.deploymentStatuses.length > 1 ? this.deploymentStatuses.shift()! : this.deploymentStatuses[0];
